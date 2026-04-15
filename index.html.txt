@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <title>DTF Configurator + PDF Generator</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; max-width: 1000px; margin: 0 auto; padding: 20px; background: #f4f7f6; }
+        .step { display: none; border: 1px solid #ddd; padding: 30px; border-radius: 12px; background: white; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        .step.active { display: block; }
+        .preview-area { border: 2px dashed #3498db; margin: 20px 0; position: relative; background: #fff; width: 580px; overflow: hidden; }
+        .btn { background: #2980b9; color: white; padding: 12px 25px; border: none; border-radius: 6px; cursor: pointer; margin: 5px; }
+        .card { border: 2px solid #ddd; padding: 20px; border-radius: 10px; flex: 1; text-align: center; background: #fff; }
+        .card.recommended { border-color: #27ae60; background-color: #f0fff4; }
+        canvas { display: none; }
+    </style>
+</head>
+<body>
+
+    <h1>Kreator DTF z eksportem PDF</h1>
+
+    <div id="step1" class="step active">
+        <h2>1. Wgraj pliki</h2>
+        <input type="file" id="fileInput" multiple accept="image/*">
+        <p><input type="checkbox" id="removeBg"> Usuń białe tło</p>
+        <button class="btn" onclick="goToStep(2)">Generuj arkusz</button>
+    </div>
+
+    <div id="step2" class="step">
+        <h2>2. Podgląd arkusza (58cm szerokości)</h2>
+        <div id="preview" class="preview-area"></div>
+        <p>Wysokość: <span id="totalLengthText">0</span> cm</p>
+        <button class="btn" onclick="calculatePackages()">Dalej</button>
+    </div>
+
+    <div id="step3" class="step">
+        <h2>3. Wybierz pakiet i pobierz plik</h2>
+        <div id="packageContainer" style="display:flex; gap:10px;"></div>
+        <br>
+        <button class="btn" style="background:#27ae60; font-weight:bold;" onclick="generujPDF()">POBIERZ PLIK DO DRUKU (PDF)</button>
+    </div>
+
+    <canvas id="processCanvas"></canvas>
+
+    <script>
+        const { jsPDF } = window.jspdf;
+        let graphicsToPrint = []; // Tu przechowamy dane o grafikach dla PDF
+        const SHEET_WIDTH_MM = 580;
+
+        function goToStep(stepNum) {
+            document.querySelectorAll('.step').forEach(s => s.classList.remove('active'));
+            document.getElementById('step' + stepNum).classList.add('active');
+            if(stepNum === 2) processAndLayout();
+        }
+
+        async function processAndLayout() {
+            const files = document.getElementById('fileInput').files;
+            const removeBg = document.getElementById('removeBg').checked;
+            const preview = document.getElementById('preview');
+            const canvas = document.getElementById('processCanvas');
+            const ctx = canvas.getContext('2d');
+            
+            preview.innerHTML = '';
+            graphicsToPrint = [];
+            let currentX = 0, currentY = 0, maxRowHeight = 0;
+
+            for (let file of files) {
+                let img = await loadImage(file);
+                
+                if (removeBg) {
+                    canvas.width = img.width; canvas.height = img.height;
+                    ctx.drawImage(img, 0, 0);
+                    let imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                    for (let i = 0; i < imgData.data.length; i += 4) {
+                        if (imgData.data[i] > 240 && imgData.data[i+1] > 240 && imgData.data[i+2] > 240) imgData.data[i+3] = 0;
+                    }
+                    ctx.putImageData(imgData, 0, 0);
+                    img.src = canvas.toDataURL();
+                }
+
+                let wMm = Math.round((img.width / 300) * 25.4);
+                let hMm = Math.round((img.height / 300) * 25.4);
+
+                // Auto-rotacja
+                if (wMm > SHEET_WIDTH_MM && hMm <= SHEET_WIDTH_MM) {
+                    // W tej wersji uproszczonej zakładamy, że klient wgrał poprawne wymiary, 
+                    // ale logikę rotacji można tu rozbudować.
+                }
+
+                if (currentX + wMm > SHEET_WIDTH_MM) {
+                    currentX = 0;
+                    currentY += maxRowHeight;
+                    maxRowHeight = 0;
+                }
+
+                // Dodaj do listy do druku
+                graphicsToPrint.push({ src: img.src, x: currentX, y: currentY, w: wMm, h: hMm });
+
+                const imgEl = document.createElement('img');
+                imgEl.src = img.src;
+                imgEl.style.cssText = `position:absolute; left:${currentX}px; top:${currentY}px; width:${wMm}px;`;
+                preview.appendChild(imgEl);
+
+                currentX += wMm;
+                maxRowHeight = Math.max(maxRowHeight, hMm);
+            }
+
+            const totalH = currentY + maxRowHeight;
+            document.getElementById('totalLengthText').innerText = Math.ceil(totalH / 10);
+            preview.style.height = totalH + "px";
+        }
+
+        function loadImage(file) {
+            return new Promise(resolve => {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    const img = new Image();
+                    img.onload = () => resolve(img);
+                    img.src = e.target.result;
+                };
+                reader.readAsDataURL(file);
+            });
+        }
+
+        function calculatePackages() {
+            const hCm = parseInt(document.getElementById('totalLengthText').innerText);
+            const roundedH = Math.ceil(hCm / 50) * 50;
+            const container = document.getElementById('packageContainer');
+            container.innerHTML = '';
+            [50, 100, 150].forEach(opt => {
+                container.innerHTML += `<div class="card ${opt === roundedH ? 'recommended' : ''}">
+                    <h3>58x${opt} cm</h3><p>Polecane</p></div>`;
+            });
+            goToStep(3);
+        }
+
+        // --- KLUCZOWA FUNKCJA PDF ---
+        function generujPDF() {
+            const hCm = parseInt(document.getElementById('totalLengthText').innerText);
+            const hMm = hCm * 10;
+            
+            // Tworzymy dokument o wymiarach arkusza
+            const pdf = new jsPDF({
+                orientation: 'portrait',
+                unit: 'mm',
+                format: [580, hMm]
+            });
+
+            graphicsToPrint.forEach(g => {
+                pdf.addImage(g.src, 'PNG', g.x, g.y, g.w, g.h);
+            });
+
+            pdf.save("zamowienie_dtf.pdf");
+        }
+    </script>
+</body>
+</html>
